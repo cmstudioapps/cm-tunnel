@@ -2,6 +2,7 @@ import { spawn, ChildProcess } from "child_process";
 import { existsSync } from "fs";
 import { basename, extname } from "path";
 import { Provider, ProviderOptions, TunnelResult } from "../Provider.js";
+import { sanitizeOutput, escapeRegex } from "../secrets-util.js";
 
 export type CloudflareMode = "quick" | "named";
 
@@ -28,23 +29,6 @@ export interface CloudflareOptions {
 
 interface CloudflareProviderOptions extends ProviderOptions {
   cloudflare?: CloudflareOptions;
-}
-
-/**
- * Remove tokens e segredos de uma string de log/erro.
- */
-function sanitizeOutput(text: string, token?: string): string {
-  let sanitized = text;
-  if (token && token.length > 8) {
-    sanitized = sanitized.replace(new RegExp(escapeRegex(token), "g"), "[TOKEN OCULTO]");
-  }
-  // Remove padrões comuns de JWT tokens em logs do cloudflared
-  sanitized = sanitized.replace(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[TOKEN OCULTO]");
-  return sanitized;
-}
-
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**

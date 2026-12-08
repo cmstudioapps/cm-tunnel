@@ -150,6 +150,39 @@ export async function runDoctor(lang: Lang): Promise<number> {
       const localPort = plan.target ?? plan.port ?? 3000;
       warnLine(s.doctorHostnameInfo(plan.domain, localPort));
     }
+
+    if (plan.fallback) {
+      const fallbackFileAbs = resolve(plan.fallback);
+      if (existsSync(fallbackFileAbs) && statSync(fallbackFileAbs).isFile()) {
+        okLine(s.doctorFallbackFileOk(plan.fallback));
+      } else {
+        failLine(s.doctorFallbackFileMissing(plan.fallback));
+      }
+
+      const wrangler = spawnSync('wrangler', ['--version'], {
+        encoding: 'utf8',
+        timeout: 10000,
+      });
+      if (!wrangler.error && wrangler.status === 0) {
+        const version =
+          (wrangler.stdout || wrangler.stderr || '').split(/\r?\n/)[0].trim() || 'ok';
+        okLine(s.doctorWranglerOk(version));
+      } else {
+        failLine(s.doctorWranglerFail);
+      }
+
+      if (process.env.CLOUDFLARE_API_TOKEN) {
+        okLine(s.doctorFallbackTokenOk(process.env.CLOUDFLARE_API_TOKEN.length));
+      } else {
+        failLine(s.doctorFallbackTokenMissing);
+      }
+
+      if (process.env.CLOUDFLARE_ACCOUNT_ID) {
+        okLine(s.doctorFallbackAccountOk(process.env.CLOUDFLARE_ACCOUNT_ID));
+      } else {
+        failLine(s.doctorFallbackAccountMissing);
+      }
+    }
   }
 
   console.log(`\n${s.doctorSummary(ok, warn, fail)}`);

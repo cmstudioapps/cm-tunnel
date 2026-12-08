@@ -1,7 +1,10 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { EventEmitter } from "events";
 import { RateLimiter } from "./RateLimiter.js";
 import { StaticServer } from "./StaticServer.js";
 import { validateCredentialsFile } from "./providers/cloudflare.js";
+import { applyFallback, decideFallbackDecisions, inspectFallback, } from "./fallback/cloudflare-fallback.js";
 /**
  * Cabeçalho confiável para o IP do cliente, conforme o provedor.
  * - Cloudflare sobrescreve `cf-connecting-ip` na borda.
@@ -72,6 +75,29 @@ function validateCloudflareOptions(options) {
         }
     }
 }
+/**
+ * Valida e normaliza `options.fallback` antes de qualquer chamada à API da
+ * Cloudflare. Fallback só é suportado com Cloudflare Named Tunnel (domain
+ * configurado) — é um recurso do lado da borda (Worker + Pages), não tem
+ * equivalente em quick tunnel, localtunnel ou ngrok.
+ */
+function validateFallbackOptions(options) {
+    if (!options.fallback)
+        return undefined;
+    const normalized = typeof options.fallback === "string" ? { html: options.fallback } : options.fallback;
+    if (options.provider?.toLowerCase() !== "cloudflare") {
+        throw new Error('Fallback só é suportado com provider "cloudflare".');
+    }
+    const cf = options.cloudflare ?? {};
+    const mode = resolveCloudflareMode(cf);
+    if (mode !== "named" || !cf.domain) {
+        throw new Error('Fallback requer Cloudflare Named Tunnel com domain configurado (cloudflare.mode: "named", cloudflare.domain: "...").');
+    }
+    if (!existsSync(resolve(normalized.html))) {
+        throw new Error(`Arquivo de fallback não encontrado: "${normalized.html}".`);
+    }
+    return normalized;
+}
 export async function createTunnel(options) {
     // Com `serve`, a porta é opcional: um servidor interno é iniciado em porta aleatória.
     if (!options.serve && (!options.port || isNaN(options.port))) {
@@ -82,6 +108,7 @@ export async function createTunnel(options) {
     }
     // Valida opções do Cloudflare antes de tentar carregar o provider
     validateCloudflareOptions(options);
+    const fallback = validateFallbackOptions(options);
     const providerName = options.provider.toLowerCase();
     // Mapa explícito de loaders: import() com variável não é resolvido por
     // bundlers/test runners (ex: Vite), além de dificultar o tree-shaking.
@@ -117,6 +144,30 @@ export async function createTunnel(options) {
         if (options.rateLimit) {
             rateLimiterInstance = new RateLimiter(targetPort, withProviderClientIp(options.rateLimit, providerName));
             targetPort = await rateLimiterInstance.start(); // O túnel apontará para o proxy
+        }
+        if (fallback) {
+            // Caminho 100% programático (sem prompts possíveis): decide
+            // criar/reusar/atualizar deterministicamente a partir de
+            // `fallback.update`. Roda antes do provider para que qualquer falha
+            // (permissão, zona não encontrada, wrangler ausente) impeça o túnel
+            // de subir sem fallback, em vez de aplicar silenciosamente depois.
+            const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+            const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+            if (!apiToken || !accountId) {
+                throw new Error("Fallback requer CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID no ambiente " +
+                    "(diferentes do CLOUDFLARE_TOKEN usado para o túnel).");
+            }
+            const domain = options.cloudflare.domain;
+            const credentials = { apiToken, accountId };
+            const inspection = await inspectFallback(domain, credentials);
+            const decisions = decideFallbackDecisions(inspection, fallback.update ?? false);
+            await applyFallback({
+                domain,
+                htmlFile: fallback.html,
+                status: fallback.status,
+                credentials,
+                onLog: options.onLog,
+            }, inspection, decisions);
         }
         const providerInstance = new ProviderClass({ ...options, port: targetPort });
         providerInstance.on("ready", (url) => {

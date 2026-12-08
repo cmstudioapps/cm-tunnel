@@ -20,6 +20,7 @@ Sem Express, sem configurar servidor: aponte as pastas `public` e `api` (ou uma 
 - [Publicar pastas (estilo Vercel)](#publicar-pastas-estilo-vercel)
 - [Tunelar um servidor que já existe](#tunelar-um-servidor-que-já-existe)
 - [Quick tunnel ou domínio próprio?](#quick-tunnel-ou-domínio-próprio)
+- [Página de fallback (quando a origem cai)](#página-de-fallback-quando-a-origem-cai)
 - [Onde fica o token?](#onde-fica-o-token)
 - [Estrutura de pastas e rotas](#estrutura-de-pastas-e-rotas)
 - [Handlers de API](#handlers-de-api)
@@ -358,6 +359,64 @@ npx cm-tunnel --yes --provider ngrok --ngrok-domain meuapp.ngrok.app
 
 ---
 
+## Página de fallback (quando a origem cai)
+
+Hoje, se o seu servidor local cai mas o túnel continua no ar, quem acessa o domínio recebe o erro cru do Cloudflare (ex.: Tunnel Error 1033 ou HTTP 530). O `--fallback` resolve isso publicando uma página HTML sua no lugar.
+
+**Como funciona:** um Cloudflare Worker é criado na rota `seu-dominio/*`. Ele tenta a sua origem normalmente; se ela responder 5xx ou a conexão falhar, o Worker devolve o HTML publicado num projeto Cloudflare Pages, com status `503` e `cache-control: no-store`. Enquanto a origem responde bem, o site continua servido normalmente — o Worker só entra em ação na falha.
+
+**Quando funciona:** só com `--provider cloudflare` (padrão) em modo domínio próprio (`--domain`). Quick tunnel (`trycloudflare.com`), `localtunnel` e `ngrok` não têm como receber uma rota de Worker — se você passar `--fallback` nesses modos, o CLI avisa e pergunta se quer continuar sem a página de fallback.
+
+**Uso pelo CLI:**
+
+```bash
+npx cm-tunnel --domain api.meudominio.com.br --fallback manutencao.html
+```
+
+Sem o arquivo informado via flag, o CLI pergunta interativamente (só em modo domínio próprio + Cloudflare). Se o arquivo não existir, o CLI falha com um erro claro — nunca sobe o túnel "sem querer" sem o fallback.
+
+**Uso programático:**
+
+```javascript
+const t = await tunnel.cloudflare({
+  port: 3000,
+  domain: 'api.meudominio.com.br',
+  token: process.env.CLOUDFLARE_TOKEN,
+  fallback: {
+    html: './manutencao.html',
+    update: true, // reenvia o HTML e reconfigura o Worker mesmo se já existirem (padrão: false, reaproveita como está)
+  },
+});
+```
+
+**Credenciais (diferentes do token do túnel):** o fallback precisa de duas variáveis de ambiente novas, **distintas** do `CLOUDFLARE_TOKEN` usado para rodar o túnel (que é um token de execução do `cloudflared`, não serve para a API REST da Cloudflare):
+
+```bash
+CLOUDFLARE_API_TOKEN=...    # API Token geral da Cloudflare
+CLOUDFLARE_ACCOUNT_ID=...   # Account ID (barra lateral de qualquer domínio no dashboard)
+```
+
+O CLI pergunta por elas quando faltarem (modo interativo) e oferece salvar no `.env`, no mesmo padrão do `CLOUDFLARE_TOKEN`.
+
+O `CLOUDFLARE_API_TOKEN` precisa de um token customizado (Dashboard → **My Profile → API Tokens → Create Token → Custom Token**) com estas permissões mínimas:
+
+| Escopo | Permissão |
+|---|---|
+| Account → Cloudflare Pages | Edit |
+| Account → Workers Scripts | Edit |
+| Zone → Workers Routes | Edit |
+| Zone → Zone | Read |
+
+**Pré-requisito:** o [`wrangler`](https://developers.cloudflare.com/workers/wrangler/install-and-update/) precisa estar instalado — é usado para publicar o HTML no Cloudflare Pages (o Worker e a rota são criados via API REST direta, sem Wrangler).
+
+**O que já existe na conta:** antes de criar qualquer coisa, o cm-tunnel verifica se já existe um projeto Pages e um Worker para esse domínio. Se os dois já existirem, ele avisa e pergunta se você quer atualizar o HTML publicado (nunca atualiza por conta própria). Se faltar só um dos dois, avisa o que falta e pergunta se pode completar. Se não existir nenhum, cria os dois direto. Ao final, o CLI mostra o que foi encontrado e o que foi feito.
+
+**Atualizar a página depois:** republicar no Pages é suficiente — o Worker não precisa mudar, porque ele busca o HTML do Pages a cada vez que a origem cai. Rode o cm-tunnel de novo com `--fallback` (aceitando "atualizar" quando perguntado), ou direto com `wrangler pages deploy`.
+
+**Ao encerrar com Ctrl+C:** o Pages e o Worker não são apagados — ficam prontos para a próxima subida.
+
+---
+
 ## Onde fica o token?
 
 **Pelo dashboard (recomendado):**
@@ -386,6 +445,8 @@ cloudflared tunnel token <nome-ou-id-do-tunel>
   O CLI carrega `.env` automaticamente e, se você digitar o token no prompt, salva com permissão `600`.
 
 > O token **nunca** vai para `.cm-tunnel.json`. Não faça commit do `.env`.
+
+> Esse é o token do **túnel** (`cloudflared tunnel run --token`). A [página de fallback](#página-de-fallback-quando-a-origem-cai) usa um token diferente — `CLOUDFLARE_API_TOKEN`, um API Token geral da Cloudflare, com outros escopos.
 
 ---
 
@@ -463,6 +524,7 @@ npx cm-tunnel [opções]
 | `--ngrok-domain <domínio>` | Domínio completo já registrado no ngrok |
 | `--domain <domínio>` | Domínio próprio (somente Cloudflare) |
 | `--token <token>` | Token do túnel (ou use `CLOUDFLARE_TOKEN`/`.env`) |
+| `--fallback <arquivo.html>` | Página exibida se a origem responder 5xx (requer `--domain` + Cloudflare) |
 | `--quick` | URL temporária, sem configuração |
 | `--yes`, `-y` | Não perguntar (usa flags/padrões) |
 | `--dry-run` | Mostra o plano, não cria nada e não inicia |
@@ -484,6 +546,9 @@ npx cm-tunnel --yes --quick --target 3000
 # domínio próprio (token via .env)
 npx cm-tunnel --yes --domain api.meudominio.com.br --port 3000
 
+# domínio próprio com página de fallback
+npx cm-tunnel --domain api.meudominio.com.br --fallback manutencao.html
+
 # só API, prefixo /v1
 npx cm-tunnel --yes --mode api --api api --api-prefix /v1
 
@@ -503,8 +568,8 @@ npx cm-tunnel --yes --provider ngrok --ngrok-domain meuapp.ngrok.app
 
 | Arquivo | Conteúdo |
 |---------|----------|
-| `.cm-tunnel.json` | modo, pastas (ou porta), `apiMode`/`apiEntry`, provedor, subdomínio/domínio ngrok, domínio (sem token) |
-| `.env` | `CLOUDFLARE_TOKEN` (permissão `600`) e/ou `NGROK_AUTHTOKEN` |
+| `.cm-tunnel.json` | modo, pastas (ou porta), `apiMode`/`apiEntry`, provedor, subdomínio/domínio ngrok, domínio, caminho do HTML de fallback (sem token nem IDs de recursos da Cloudflare) |
+| `.env` | `CLOUDFLARE_TOKEN`, `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` (fallback) e/ou `NGROK_AUTHTOKEN`, todos com permissão `600` |
 
 ---
 
@@ -656,6 +721,18 @@ console.log(local.url); // http://127.0.0.1:<porta>
 | `protocol` | `string` | `'https'` | Protocolo usado em `t.url` |
 | `cloudflaredPath` | `string` | `'cloudflared'` | Caminho do executável |
 | `timeout` | `number` | `30000` | Timeout de inicialização em ms |
+
+### Opções de fallback
+
+`fallback` (em `tunnel()`/`tunnel.cloudflare()`) aceita uma `string` (caminho do HTML) ou um objeto:
+
+| Opção | Tipo | Padrão | Descrição |
+|-------|------|--------|-----------|
+| `html` | `string` | — | Caminho do arquivo HTML a publicar no Cloudflare Pages |
+| `status` | `number` | `503` | Status HTTP da resposta de fallback |
+| `update` | `boolean` | `false` | Reenvia o HTML e reconfigura o Worker mesmo se já existirem (padrão: reaproveita sem alterar) |
+
+Só tem efeito com `provider: 'cloudflare'` em modo Named Tunnel (`domain` configurado) — ver [Página de fallback](#página-de-fallback-quando-a-origem-cai). Requer `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` no ambiente e o `wrangler` instalado.
 
 ### Opções de `serve`
 
@@ -837,6 +914,21 @@ cloudflared tunnel token <nome-ou-id>
 ```
 
 Ou no dashboard: **Configure → Refresh token**. Atualize o `.env`.
+
+---
+
+### Erro de permissão ao configurar a página de fallback
+
+Se o `--fallback` falhar com um erro de permissão (403) na API da Cloudflare, o `CLOUDFLARE_API_TOKEN` não tem os escopos necessários. Gere um token customizado em **Dashboard → My Profile → API Tokens → Create Token → Custom Token** com:
+
+| Escopo | Permissão |
+|---|---|
+| Account → Cloudflare Pages | Edit |
+| Account → Workers Scripts | Edit |
+| Zone → Workers Routes | Edit |
+| Zone → Zone | Read |
+
+O `CLOUDFLARE_ACCOUNT_ID` aparece na barra lateral direita de qualquer domínio/conta no dashboard da Cloudflare. Lembre-se: é um token diferente do `CLOUDFLARE_TOKEN` usado para rodar o túnel.
 
 ---
 

@@ -29,6 +29,8 @@ export interface CliOptions {
     subdomain?: string;
     /** Domínio completo já registrado no ngrok (ex.: meuapp.ngrok.app) */
     ngrokDomain?: string;
+    /** Caminho do arquivo HTML exibido quando a origem responde 5xx (só Cloudflare + domínio) */
+    fallback?: string;
     quick: boolean;
     save: boolean;
 }
@@ -53,7 +55,11 @@ export interface Plan {
     target?: number;
     /** Porta do servidor interno (modo pastas + domínio). */
     port?: number;
+    /** Caminho do arquivo HTML exibido quando a origem responde 5xx (só Cloudflare + domínio) */
+    fallback?: string;
 }
+/** Fallback (Worker + Pages) só é suportado com Cloudflare em modo domínio próprio. */
+export declare function isFallbackApplicable(provider: ProviderName | undefined, publish: PublishMode): boolean;
 export interface Strings {
     needTty: string;
     cloudflaredMissing: string;
@@ -153,6 +159,36 @@ export interface Strings {
     dashboardWaitingLogs: string;
     dashboardCtrlC: string;
     dashboardNoTty: string;
+    fallbackPrompt: string;
+    fallbackPathPrompt: string;
+    fallbackFileMissing: (path: string) => string;
+    fallbackWrongModeWarning: (provider: string) => string;
+    fallbackWrongModeConfirm: string;
+    fallbackMissingCredsTokenPrompt: string;
+    fallbackMissingCredsAccountPrompt: string;
+    fallbackCredsSaved: string;
+    fallbackWranglerMissing: string;
+    fallbackAskUpdate: string;
+    fallbackAskCompletePages: string;
+    fallbackAskCompleteWorker: string;
+    fallbackIncompleteRefused: string;
+    fallbackMissingCreds: string;
+    summaryFallback: (path: string) => string;
+    fallbackOutcomeCreated: string;
+    fallbackOutcomeReused: string;
+    fallbackOutcomeUpdated: string;
+    fallbackSummaryTitle: string;
+    fallbackSummaryPages: (outcome: string, url: string) => string;
+    fallbackSummaryWorker: (outcome: string) => string;
+    fallbackSummaryRoute: (outcome: string) => string;
+    doctorFallbackFileOk: (path: string) => string;
+    doctorFallbackFileMissing: (path: string) => string;
+    doctorWranglerOk: (version: string) => string;
+    doctorWranglerFail: string;
+    doctorFallbackTokenOk: (length: number) => string;
+    doctorFallbackTokenMissing: string;
+    doctorFallbackAccountOk: (accountId: string) => string;
+    doctorFallbackAccountMissing: string;
     error: (message: string) => string;
 }
 export declare const STRINGS: Record<Lang, Strings>;

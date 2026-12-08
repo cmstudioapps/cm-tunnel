@@ -213,11 +213,13 @@ vi.mock("child_process", async (importOriginal) => {
   return {
     ...original,
     spawn: vi.fn(original.spawn),
+    spawnSync: vi.fn(original.spawnSync),
   };
 });
 
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 const spawnMock = vi.mocked(spawn);
+const spawnSyncMock = vi.mocked(spawnSync);
 
 /** Cria um ChildProcess fake */
 function createMockProcess() {
@@ -875,5 +877,159 @@ describe("Cloudflare — stop e cleanup (mock)", () => {
 
     await expect(promise).rejects.toThrow();
     expect(mockProc.kill).toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// 4. Fallback (Worker + Pages) via Tunnel.ts — caminho programático
+//
+// cloudflared e wrangler são ambos spawnados via "child_process" (mesmo
+// specifier/mock compartilhado do bloco 3 acima) — o dispatcher abaixo
+// decide qual processo fake devolver com base no executável chamado.
+// ============================================================
+
+const fallbackHtmlFile = join(
+  mkdtempSync(join(tmpdir(), "cm-tunnel-fallback-test-")),
+  "fallback.html",
+);
+writeFileSync(fallbackHtmlFile, "<html>manutenção</html>");
+
+function createMockWranglerProcess() {
+  const proc = new EventEmitter() as any;
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  return proc;
+}
+
+function jsonResponse(status: number, body: unknown) {
+  return { status, text: async () => JSON.stringify(body) } as Response;
+}
+
+function stubFallbackApiOk() {
+  return vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (url.includes("/zones?")) {
+      return jsonResponse(200, {
+        result: [{ id: "zone-1", name: "meudominio.com.br" }],
+        result_info: { total_pages: 1 },
+      });
+    }
+    // Checagens de existência (inspectFallback) são GET e devem vir vazias;
+    // as chamadas de criação (POST/PUT) usam as mesmas URLs e devem ter sucesso.
+    if (url.includes("/pages/projects/") && method === "GET") return jsonResponse(404, {});
+    if (url.includes("/workers/scripts/") && method === "GET") return jsonResponse(404, {});
+    if (url.includes("/workers/routes") && method === "GET") return jsonResponse(200, { result: [] });
+    return jsonResponse(200, { result: {} });
+  });
+}
+
+describe("cm-tunnel — fallback via tunnel() programático", () => {
+  let mockCloudflaredProc: any;
+
+  beforeEach(() => {
+    process.env.CLOUDFLARE_API_TOKEN = "api-token";
+    process.env.CLOUDFLARE_ACCOUNT_ID = "acc-123";
+    mockCloudflaredProc = createMockProcess();
+    spawnSyncMock.mockReturnValue({ error: undefined } as any);
+    // Dispatcher único: o mesmo "spawn" mockado via "child_process" é usado
+    // tanto para o cloudflared (Provider) quanto para o wrangler (fallback).
+    spawnMock.mockImplementation((command: unknown) => {
+      if (command === "wrangler") {
+        const proc = createMockWranglerProcess();
+        setImmediate(() => proc.emit("close", 0));
+        return proc as any;
+      }
+      return mockCloudflaredProc;
+    });
+  });
+
+  afterEach(() => {
+    delete process.env.CLOUDFLARE_API_TOKEN;
+    delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    vi.unstubAllGlobals();
+    spawnMock.mockRestore();
+    spawnSyncMock.mockRestore();
+  });
+
+  it("rejeita fallback com quick tunnel, sem nunca spawnar cloudflared", async () => {
+    await expect(
+      tunnel({
+        provider: "cloudflare",
+        port: 3000,
+        cloudflare: { mode: "quick" },
+        fallback: fallbackHtmlFile,
+      }),
+    ).rejects.toThrow(/Named Tunnel/);
+
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("rejeita fallback com arquivo inexistente, sem nunca spawnar cloudflared", async () => {
+    await expect(
+      tunnel({
+        provider: "cloudflare",
+        port: 3000,
+        cloudflare: { mode: "named", domain: "api.meudominio.com.br", token: "tok" },
+        fallback: "arquivo-que-nao-existe.html",
+      }),
+    ).rejects.toThrow(/não encontrado/);
+
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("aplica o fallback antes de subir o cloudflared", async () => {
+    vi.stubGlobal("fetch", stubFallbackApiOk());
+
+    // Emite o sucesso do cloudflared só depois que o spawn de fato ocorrer —
+    // a cadeia assíncrona do fallback (fetch + wrangler) roda antes disso.
+    spawnMock.mockImplementation((command: unknown) => {
+      if (command === "wrangler") {
+        const proc = createMockWranglerProcess();
+        setImmediate(() => proc.emit("close", 0));
+        return proc as any;
+      }
+      setImmediate(() => {
+        mockCloudflaredProc.stderr.emit(
+          "data",
+          Buffer.from("INF Registered tunnel connection connIndex=0"),
+        );
+      });
+      return mockCloudflaredProc;
+    });
+
+    const promise = tunnel({
+      provider: "cloudflare",
+      port: 3000,
+      cloudflare: { mode: "named", domain: "api.meudominio.com.br", token: "tok" },
+      fallback: fallbackHtmlFile,
+    });
+
+    const result = await promise;
+
+    const calledCommands = spawnMock.mock.calls.map((args) => args[0]);
+    const wranglerIndex = calledCommands.indexOf("wrangler");
+    const cloudflaredIndex = calledCommands.indexOf("cloudflared");
+    expect(wranglerIndex).toBeGreaterThanOrEqual(0);
+    expect(cloudflaredIndex).toBeGreaterThan(wranglerIndex);
+
+    result.stop();
+  });
+
+  it("nunca spawna cloudflared se a API da Cloudflare responder 403", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse(403, { errors: [{ message: "forbidden" }] })),
+    );
+
+    await expect(
+      tunnel({
+        provider: "cloudflare",
+        port: 3000,
+        cloudflare: { mode: "named", domain: "api.meudominio.com.br", token: "tok" },
+        fallback: fallbackHtmlFile,
+      }),
+    ).rejects.toThrow(/[Pp]ermiss/);
+
+    expect(spawnMock).not.toHaveBeenCalled();
   });
 });

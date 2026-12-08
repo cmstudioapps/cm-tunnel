@@ -1,4 +1,8 @@
 import { parseArgs } from "node:util";
+/** Fallback (Worker + Pages) só é suportado com Cloudflare em modo domínio próprio. */
+export function isFallbackApplicable(provider, publish) {
+    return (provider ?? "cloudflare") === "cloudflare" && publish === "domain";
+}
 export const STRINGS = {
     pt: {
         needTty: "Este terminal não é interativo. Use as flags (ex: --yes --quick --public public --api api) ou rode em um terminal normal.",
@@ -99,6 +103,37 @@ export const STRINGS = {
         dashboardWaitingLogs: "(aguardando logs...)",
         dashboardCtrlC: "Ctrl+C para encerrar",
         dashboardNoTty: "Sem terminal interativo: mostrando logs em texto em vez do painel.",
+        fallbackPrompt: "Quer uma página para quando o servidor cair? Informe o arquivo HTML (ou deixe vazio para não usar).",
+        fallbackPathPrompt: "Arquivo HTML da página de fallback",
+        fallbackFileMissing: (path) => `Arquivo de fallback não encontrado: "${path}".`,
+        fallbackWrongModeWarning: (provider) => `Aviso: --fallback só funciona com Cloudflare em domínio próprio (provider atual: ${provider}).`,
+        fallbackWrongModeConfirm: "Continuar sem a página de fallback?",
+        fallbackMissingCredsTokenPrompt: "Token de API da Cloudflare para o fallback (CLOUDFLARE_API_TOKEN, não aparece na tela)",
+        fallbackMissingCredsAccountPrompt: "Account ID da Cloudflare (CLOUDFLARE_ACCOUNT_ID)",
+        fallbackCredsSaved: "Credenciais do fallback salvas em .env",
+        fallbackWranglerMissing: 'wrangler não encontrado no PATH. Instale com "npm install -g wrangler" ou veja ' +
+            "https://developers.cloudflare.com/workers/wrangler/install-and-update/",
+        fallbackAskUpdate: "Já existe um fallback para esse domínio (Pages e Worker). Atualizar com o HTML atual?",
+        fallbackAskCompletePages: "O Worker do fallback já existe, mas falta o projeto Pages. Criar o que falta?",
+        fallbackAskCompleteWorker: "O projeto Pages do fallback já existe, mas falta o Worker. Criar o que falta?",
+        fallbackIncompleteRefused: "O fallback não pode ficar parcialmente configurado. Rode novamente e aceite completar o que falta, ou não use --fallback.",
+        fallbackMissingCreds: "Credenciais do fallback ausentes. Defina CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID ou rode de forma interativa.",
+        summaryFallback: (path) => `Fallback: ${path}`,
+        fallbackOutcomeCreated: "criado",
+        fallbackOutcomeReused: "já existia, reaproveitado",
+        fallbackOutcomeUpdated: "atualizado a seu pedido",
+        fallbackSummaryTitle: "Página de fallback:",
+        fallbackSummaryPages: (outcome, url) => `  Pages:  ${outcome} (${url})`,
+        fallbackSummaryWorker: (outcome) => `  Worker: ${outcome}`,
+        fallbackSummaryRoute: (outcome) => `  Rota:   ${outcome}`,
+        doctorFallbackFileOk: (path) => `Fallback: arquivo ${path} ok`,
+        doctorFallbackFileMissing: (path) => `Fallback: arquivo ${path} não encontrado`,
+        doctorWranglerOk: (version) => `wrangler: ${version}`,
+        doctorWranglerFail: "wrangler não encontrado no PATH. Necessário para publicar a página de fallback.",
+        doctorFallbackTokenOk: (length) => `CLOUDFLARE_API_TOKEN: presente (${length} caracteres)`,
+        doctorFallbackTokenMissing: "CLOUDFLARE_API_TOKEN: ausente. Necessário para o fallback (diferente do CLOUDFLARE_TOKEN do túnel).",
+        doctorFallbackAccountOk: (accountId) => `CLOUDFLARE_ACCOUNT_ID: ${accountId}`,
+        doctorFallbackAccountMissing: "CLOUDFLARE_ACCOUNT_ID: ausente. Necessário para o fallback.",
         error: (message) => `Erro: ${message}`,
     },
     en: {
@@ -200,6 +235,37 @@ export const STRINGS = {
         dashboardWaitingLogs: "(waiting for logs...)",
         dashboardCtrlC: "Ctrl+C to stop",
         dashboardNoTty: "No interactive terminal: showing plain logs instead of the panel.",
+        fallbackPrompt: "Want a page to show if the server goes down? Enter the HTML file (or leave empty to skip).",
+        fallbackPathPrompt: "Fallback page HTML file",
+        fallbackFileMissing: (path) => `Fallback file not found: "${path}".`,
+        fallbackWrongModeWarning: (provider) => `Warning: --fallback only works with Cloudflare on a custom domain (current provider: ${provider}).`,
+        fallbackWrongModeConfirm: "Continue without the fallback page?",
+        fallbackMissingCredsTokenPrompt: "Cloudflare API token for the fallback feature (CLOUDFLARE_API_TOKEN, hidden)",
+        fallbackMissingCredsAccountPrompt: "Cloudflare Account ID (CLOUDFLARE_ACCOUNT_ID)",
+        fallbackCredsSaved: "Fallback credentials saved to .env",
+        fallbackWranglerMissing: 'wrangler not found in PATH. Install it with "npm install -g wrangler" or see ' +
+            "https://developers.cloudflare.com/workers/wrangler/install-and-update/",
+        fallbackAskUpdate: "A fallback for this domain already exists (Pages and Worker). Update it with the current HTML?",
+        fallbackAskCompletePages: "The fallback Worker already exists, but the Pages project is missing. Create what's missing?",
+        fallbackAskCompleteWorker: "The fallback Pages project already exists, but the Worker is missing. Create what's missing?",
+        fallbackIncompleteRefused: "The fallback can't stay partially configured. Run it again and accept completing what's missing, or skip --fallback.",
+        fallbackMissingCreds: "Missing fallback credentials. Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, or run interactively.",
+        summaryFallback: (path) => `Fallback: ${path}`,
+        fallbackOutcomeCreated: "created",
+        fallbackOutcomeReused: "already existed, reused",
+        fallbackOutcomeUpdated: "updated as requested",
+        fallbackSummaryTitle: "Fallback page:",
+        fallbackSummaryPages: (outcome, url) => `  Pages:  ${outcome} (${url})`,
+        fallbackSummaryWorker: (outcome) => `  Worker: ${outcome}`,
+        fallbackSummaryRoute: (outcome) => `  Route:  ${outcome}`,
+        doctorFallbackFileOk: (path) => `Fallback: file ${path} ok`,
+        doctorFallbackFileMissing: (path) => `Fallback: file ${path} not found`,
+        doctorWranglerOk: (version) => `wrangler: ${version}`,
+        doctorWranglerFail: "wrangler not found in PATH. Required to publish the fallback page.",
+        doctorFallbackTokenOk: (length) => `CLOUDFLARE_API_TOKEN: present (${length} characters)`,
+        doctorFallbackTokenMissing: "CLOUDFLARE_API_TOKEN: missing. Required for the fallback feature (different from the tunnel's CLOUDFLARE_TOKEN).",
+        doctorFallbackAccountOk: (accountId) => `CLOUDFLARE_ACCOUNT_ID: ${accountId}`,
+        doctorFallbackAccountMissing: "CLOUDFLARE_ACCOUNT_ID: missing. Required for the fallback feature.",
         error: (message) => `Error: ${message}`,
     },
 };
@@ -228,6 +294,7 @@ Opções:
   --ngrok-domain <dominio> Domínio completo registrado no ngrok
   --domain <dominio>       Domínio próprio (somente Cloudflare)
   --token <token>          Token do túnel Cloudflare
+  --fallback <arquivo.html>  Página exibida se a origem responder 5xx (requer --domain + Cloudflare)
   --quick                  URL temporária, sem configuração
   --yes, -y                Não perguntar (usa flags/padrões)
   --dry-run                Mostra o plano e não inicia
@@ -260,6 +327,7 @@ Options:
   --ngrok-domain <domain>  Full domain registered with ngrok
   --domain <domain>        Custom domain (Cloudflare only)
   --token <token>          Cloudflare tunnel token
+  --fallback <file.html>   Page shown if the origin responds 5xx (requires --domain + Cloudflare)
   --quick                  Temporary URL, no setup
   --yes, -y                Do not ask (use flags/defaults)
   --dry-run                Print the plan and do not start
@@ -297,6 +365,7 @@ export function parseCliArgs(argv) {
             port: { type: "string" },
             domain: { type: "string" },
             token: { type: "string" },
+            fallback: { type: "string" },
             provider: { type: "string" },
             subdomain: { type: "string" },
             "ngrok-domain": { type: "string" },
@@ -353,6 +422,7 @@ export function parseCliArgs(argv) {
         port,
         domain: values.domain,
         token: values.token,
+        fallback: values.fallback,
         provider: provider,
         subdomain: values.subdomain,
         ngrokDomain: values["ngrok-domain"],

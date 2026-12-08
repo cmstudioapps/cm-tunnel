@@ -69,6 +69,7 @@ export function loadConfig() {
             ngrokDomain: typeof data.ngrokDomain === 'string' ? data.ngrokDomain : undefined,
             target: typeof data.target === 'number' ? data.target : undefined,
             port: typeof data.port === 'number' ? data.port : undefined,
+            fallback: typeof data.fallback === 'string' ? data.fallback : undefined,
         };
     }
     catch {
@@ -90,6 +91,36 @@ export function saveTokenToEnv(token) {
             content += '\n';
         content += `${line}\n`;
     }
+    writeFileSync(file, content);
+    try {
+        chmodSync(file, 0o600);
+    }
+    catch {
+        // Em sistemas sem suporte a chmod, segue normalmente.
+    }
+}
+/**
+ * Salva as credenciais usadas pela feature de fallback (Pages/Worker).
+ * Distintas de CLOUDFLARE_TOKEN: são um API Token geral da Cloudflare, não
+ * o token de execução do túnel.
+ */
+export function saveFallbackCredsToEnv(apiToken, accountId) {
+    const file = resolve('.env');
+    let content = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const setVar = (key, value) => {
+        const line = `${key}=${value}`;
+        const pattern = new RegExp(`^${key}=.*$`, 'm');
+        if (pattern.test(content)) {
+            content = content.replace(pattern, line);
+        }
+        else {
+            if (content && !content.endsWith('\n'))
+                content += '\n';
+            content += `${line}\n`;
+        }
+    };
+    setVar('CLOUDFLARE_API_TOKEN', apiToken);
+    setVar('CLOUDFLARE_ACCOUNT_ID', accountId);
     writeFileSync(file, content);
     try {
         chmodSync(file, 0o600);

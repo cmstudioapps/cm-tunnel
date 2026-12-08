@@ -21,6 +21,14 @@ async function main() {
       // credentialsFile: '/home/user/.cloudflared/abc-123.json',
       // cloudflaredPath: '/usr/local/bin/cloudflared',
       // timeout: 60000,
+      //
+      // Página exibida se a origem responder 5xx ou cair (requer
+      // CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID no ambiente, distintos
+      // do token do túnel, e o `wrangler` instalado — ver README):
+      // fallback: {
+      //   html: "./manutencao.html",
+      //   update: true, // reenvia o HTML mesmo se Pages/Worker já existirem
+      // },
     });
 
     console.log(`Named Tunnel rodando em: ${t.url}`);

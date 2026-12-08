@@ -3,6 +3,7 @@ import {
   buildTunnelOptions,
   detectLang,
   guessMode,
+  isFallbackApplicable,
   isValidDomain,
   normalizeDomain,
   normalizePrefix,
@@ -136,6 +137,36 @@ describe("CLI — normalização", () => {
     expect(normalizePrefix()).toBe("/api");
     expect(normalizePrefix("v1/")).toBe("/v1");
     expect(normalizePrefix("/v2/")).toBe("/v2");
+  });
+});
+
+describe("CLI — fallback", () => {
+  it("lê --fallback", () => {
+    const opts = parseCliArgs(["--fallback", "manutencao.html"]);
+    expect(opts.fallback).toBe("manutencao.html");
+  });
+
+  it("fallback só é aplicável com cloudflare + domínio", () => {
+    expect(isFallbackApplicable("cloudflare", "domain")).toBe(true);
+    expect(isFallbackApplicable("cloudflare", "quick")).toBe(false);
+    expect(isFallbackApplicable("localtunnel", "domain")).toBe(false);
+    expect(isFallbackApplicable("ngrok", "domain")).toBe(false);
+    expect(isFallbackApplicable(undefined, "domain")).toBe(true);
+  });
+
+  it("buildTunnelOptions não popula options.fallback (aplicado fora de Tunnel.ts na CLI)", () => {
+    const options = buildTunnelOptions({
+      mode: "both",
+      public: "public",
+      api: "api",
+      apiPrefix: "/api",
+      publish: "domain",
+      domain: "api.exemplo.com",
+      port: 3000,
+      fallback: "manutencao.html",
+    } as Plan);
+
+    expect((options as any).fallback).toBeUndefined();
   });
 });
 

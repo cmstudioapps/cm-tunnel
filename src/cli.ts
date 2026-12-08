@@ -12,12 +12,14 @@ import prompts from "prompts";
 import tunnel from "./index.js";
 import type { ApiMode } from "./StaticServer.js";
 import { Dashboard } from "./dashboard.js";
+import { BOLD, CYAN, RESET } from "./dashboard.js";
 import { runDoctor } from "./doctor.js";
 import {
   CONFIG_FILE,
   loadConfig,
   loadDotEnv,
   saveConfig,
+  saveFallbackCredsToEnv,
   saveTokenToEnv,
 } from "./config.js";
 import { isPortFree, isPortInUse } from "./net-utils.js";
@@ -27,6 +29,7 @@ import {
   buildTunnelOptions,
   detectLang,
   guessMode,
+  isFallbackApplicable,
   isValidDomain,
   isValidPort,
   normalizeDomain,
@@ -38,6 +41,13 @@ import {
   type PublishMode,
   type Strings,
 } from "./cli-utils.js";
+import {
+  applyFallback,
+  decideFallbackDecisions,
+  inspectFallback,
+  type FallbackDecisions,
+  type FallbackInspection,
+} from "./fallback/cloudflare-fallback.js";
 
 const pkg = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -85,6 +95,27 @@ const server = http.createServer((req, res) => {
 
 server.listen(port, '127.0.0.1');
 `;
+
+const BANNER_FONT: Record<string, string[]> = {
+  C: ["█████", "█    ", "█    ", "█    ", "█████"],
+  M: ["█   █", "██ ██", "█ █ █", "█   █", "█   █"],
+  "-": ["     ", "     ", "█████", "     ", "     "],
+  T: ["█████", "  █  ", "  █  ", "  █  ", "  █  "],
+  U: ["█   █", "█   █", "█   █", "█   █", "█████"],
+  N: ["█   █", "██  █", "█ █ █", "█  ██", "█   █"],
+  E: ["█████", "█    ", "████ ", "█    ", "█████"],
+  L: ["█    ", "█    ", "█    ", "█    ", "█████"],
+};
+
+function printBanner(): void {
+  const blank = ["     ", "     ", "     ", "     ", "     "];
+  const letters = "CM-TUNNEL".split("").map((ch) => BANNER_FONT[ch] ?? blank);
+  console.log();
+  for (let row = 0; row < 5; row++) {
+    console.log(`${BOLD}${CYAN}${letters.map((rows) => rows[row]).join(" ")}${RESET}`);
+  }
+  console.log();
+}
 
 function onCancel(s: Strings): never {
   console.log(`\n${s.cancelled}`);
@@ -211,6 +242,36 @@ async function chooseFolder(
   );
 }
 
+/**
+ * Decide via prompts se o fallback deve criar/completar/atualizar recursos
+ * já existentes na conta Cloudflare. Em `--yes`, nunca pergunta: completa o
+ * que faltar e nunca atualiza o que já existe (mesmo default seguro do
+ * caminho programático).
+ */
+async function decideFallbackInteractively(
+  s: Strings,
+  inspection: FallbackInspection,
+  yes: boolean,
+): Promise<FallbackDecisions> {
+  const pagesExists = inspection.pagesProject.exists;
+  const workerExists = inspection.workerScript.exists;
+  let update = false;
+
+  if (!yes) {
+    if (pagesExists && workerExists) {
+      update = await askConfirm(s, s.fallbackAskUpdate, false);
+    } else if (pagesExists || workerExists) {
+      const prompt = pagesExists ? s.fallbackAskCompleteWorker : s.fallbackAskCompletePages;
+      const complete = await askConfirm(s, prompt, true);
+      if (!complete) {
+        throw new Error(s.fallbackIncompleteRefused);
+      }
+    }
+  }
+
+  return decideFallbackDecisions(inspection, update);
+}
+
 async function main(): Promise<void> {
   let opts;
   try {
@@ -239,6 +300,10 @@ async function main(): Promise<void> {
 
   if (!process.stdin.isTTY && !opts.yes) {
     throw new Error(s.needTty);
+  }
+
+  if (process.stdout.isTTY && !opts.yes) {
+    printBanner();
   }
 
   loadDotEnv();
@@ -430,6 +495,20 @@ async function main(): Promise<void> {
     );
   }
 
+  const fallbackApplicable = isFallbackApplicable(provider, publish);
+  let fallbackPath: string | undefined;
+
+  if (opts.fallback && !fallbackApplicable) {
+    console.warn(s.fallbackWrongModeWarning(provider));
+    if (!opts.yes) {
+      const proceed = await askConfirm(s, s.fallbackWrongModeConfirm, true);
+      if (!proceed) {
+        console.log(s.cancelled);
+        return;
+      }
+    }
+  }
+
   let domain: string | undefined;
   let port: number | undefined;
   let token: string | undefined;
@@ -481,6 +560,28 @@ async function main(): Promise<void> {
       saveTokenToEnv(token);
       console.log(s.tokenSaved);
     }
+
+    if (fallbackApplicable) {
+      const explicitFallback = opts.fallback ?? saved?.fallback;
+      if (explicitFallback) {
+        if (!existsSync(resolve(explicitFallback))) {
+          throw new Error(s.fallbackFileMissing(explicitFallback));
+        }
+        fallbackPath = explicitFallback;
+      } else if (!opts.yes) {
+        const wantsFallback = await askConfirm(s, s.fallbackPrompt, false);
+        if (wantsFallback) {
+          fallbackPath = await askText(
+            s,
+            s.fallbackPathPrompt,
+            undefined,
+            (value) =>
+              (!!value.trim() && existsSync(resolve(value.trim()))) ||
+              s.fallbackFileMissing(value),
+          );
+        }
+      }
+    }
   }
 
   const plan: Plan = {
@@ -497,6 +598,7 @@ async function main(): Promise<void> {
     ngrokDomain,
     target,
     port,
+    fallback: fallbackPath,
   };
 
   console.log(`\n${s.summaryTitle}`);
@@ -531,6 +633,9 @@ async function main(): Promise<void> {
   if (publish === "domain" && port && !target) {
     console.log(`  ${s.summaryPort(port)}`);
   }
+  if (fallbackPath) {
+    console.log(`  ${s.summaryFallback(fallbackPath)}`);
+  }
   console.log();
 
   if (!opts.yes && !(await askConfirm(s, s.confirm, true))) {
@@ -541,6 +646,75 @@ async function main(): Promise<void> {
   if (opts.dryRun) {
     console.log(s.dryRun);
     return;
+  }
+
+  if (fallbackPath) {
+    const wranglerCheck = spawnSync("wrangler", ["--version"], { stdio: "ignore" });
+    if (wranglerCheck.error) {
+      throw new Error(s.fallbackWranglerMissing);
+    }
+
+    let apiToken = process.env.CLOUDFLARE_API_TOKEN;
+    let accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+    let promptedCreds = false;
+
+    if (!apiToken) {
+      if (opts.yes) throw new Error(s.fallbackMissingCreds);
+      apiToken = await askPassword(s, s.fallbackMissingCredsTokenPrompt);
+      promptedCreds = true;
+    }
+    if (!accountId) {
+      if (opts.yes) throw new Error(s.fallbackMissingCreds);
+      accountId = await askText(s, s.fallbackMissingCredsAccountPrompt);
+      promptedCreds = true;
+    }
+    if (!apiToken || !accountId) {
+      throw new Error(s.fallbackMissingCreds);
+    }
+
+    const credentials = { apiToken, accountId };
+    const inspection = await inspectFallback(domain!, credentials);
+    const decisions = await decideFallbackInteractively(s, inspection, opts.yes);
+    const fallbackSummary = await applyFallback(
+      { domain: domain!, htmlFile: fallbackPath, credentials },
+      inspection,
+      decisions,
+    );
+
+    console.log(`\n${s.fallbackSummaryTitle}`);
+    console.log(
+      s.fallbackSummaryPages(
+        fallbackSummary.pages === "created"
+          ? s.fallbackOutcomeCreated
+          : fallbackSummary.pages === "updated"
+            ? s.fallbackOutcomeUpdated
+            : s.fallbackOutcomeReused,
+        fallbackSummary.pagesUrl,
+      ),
+    );
+    console.log(
+      s.fallbackSummaryWorker(
+        fallbackSummary.worker === "created"
+          ? s.fallbackOutcomeCreated
+          : fallbackSummary.worker === "updated"
+            ? s.fallbackOutcomeUpdated
+            : s.fallbackOutcomeReused,
+      ),
+    );
+    console.log(
+      s.fallbackSummaryRoute(
+        fallbackSummary.route === "created"
+          ? s.fallbackOutcomeCreated
+          : fallbackSummary.route === "updated"
+            ? s.fallbackOutcomeUpdated
+            : s.fallbackOutcomeReused,
+      ),
+    );
+
+    if (promptedCreds && opts.save) {
+      saveFallbackCredsToEnv(apiToken, accountId);
+      console.log(s.fallbackCredsSaved);
+    }
   }
 
   const useDashboard = opts.command === "dashboard" && !!process.stdout.isTTY;

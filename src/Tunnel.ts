@@ -1,11 +1,32 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { EventEmitter } from "events";
 import { Provider, TunnelResult } from "./Provider.js";
 import { RateLimiter, RateLimitOptions, ClientIpConfig } from "./RateLimiter.js";
 import { StaticServer, ServeOptions } from "./StaticServer.js";
 import { validateCredentialsFile } from "./providers/cloudflare.js";
 import type { CloudflareMode, CloudflareOptions } from "./providers/cloudflare.js";
+import {
+  applyFallback,
+  decideFallbackDecisions,
+  inspectFallback,
+} from "./fallback/cloudflare-fallback.js";
 
 export type { CloudflareMode, CloudflareOptions };
+
+export interface FallbackOptions {
+  /** Caminho do arquivo HTML publicado no Cloudflare Pages. */
+  html: string;
+  /** Status HTTP da resposta de fallback (padrão: 503). */
+  status?: number;
+  /**
+   * Reenvia o HTML e reconfigura o Worker mesmo se os recursos já
+   * existirem na conta Cloudflare (padrão: false — reusa sem alterar).
+   */
+  update?: boolean;
+}
+
+export type FallbackOption = string | FallbackOptions;
 
 export interface TunnelOptions {
   provider: string;
@@ -18,6 +39,13 @@ export interface TunnelOptions {
   rateLimit?: RateLimitOptions | boolean;
   serve?: ServeOptions;
   cloudflare?: CloudflareOptions;
+  /**
+   * Página exibida quando a origem responde 5xx ou está fora do ar.
+   * Só suportado com provider "cloudflare" em modo Named Tunnel (domain
+   * configurado). Requer CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID e o
+   * `wrangler` instalado.
+   */
+  fallback?: FallbackOption;
   /** Recebe a saída bruta (sanitizada) do provedor, útil para logs ao vivo. */
   onLog?: (line: string) => void;
 }
@@ -117,6 +145,37 @@ function validateCloudflareOptions(options: TunnelOptions): void {
   }
 }
 
+/**
+ * Valida e normaliza `options.fallback` antes de qualquer chamada à API da
+ * Cloudflare. Fallback só é suportado com Cloudflare Named Tunnel (domain
+ * configurado) — é um recurso do lado da borda (Worker + Pages), não tem
+ * equivalente em quick tunnel, localtunnel ou ngrok.
+ */
+function validateFallbackOptions(options: TunnelOptions): FallbackOptions | undefined {
+  if (!options.fallback) return undefined;
+
+  const normalized: FallbackOptions =
+    typeof options.fallback === "string" ? { html: options.fallback } : options.fallback;
+
+  if (options.provider?.toLowerCase() !== "cloudflare") {
+    throw new Error('Fallback só é suportado com provider "cloudflare".');
+  }
+
+  const cf = options.cloudflare ?? {};
+  const mode = resolveCloudflareMode(cf);
+  if (mode !== "named" || !cf.domain) {
+    throw new Error(
+      'Fallback requer Cloudflare Named Tunnel com domain configurado (cloudflare.mode: "named", cloudflare.domain: "...").',
+    );
+  }
+
+  if (!existsSync(resolve(normalized.html))) {
+    throw new Error(`Arquivo de fallback não encontrado: "${normalized.html}".`);
+  }
+
+  return normalized;
+}
+
 export async function createTunnel(
   options: TunnelOptions,
 ): Promise<TunnelInstance> {
@@ -130,6 +189,7 @@ export async function createTunnel(
 
   // Valida opções do Cloudflare antes de tentar carregar o provider
   validateCloudflareOptions(options);
+  const fallback = validateFallbackOptions(options);
 
   const providerName = options.provider.toLowerCase();
 
@@ -182,6 +242,38 @@ export async function createTunnel(
         withProviderClientIp(options.rateLimit, providerName),
       );
       targetPort = await rateLimiterInstance.start(); // O túnel apontará para o proxy
+    }
+
+    if (fallback) {
+      // Caminho 100% programático (sem prompts possíveis): decide
+      // criar/reusar/atualizar deterministicamente a partir de
+      // `fallback.update`. Roda antes do provider para que qualquer falha
+      // (permissão, zona não encontrada, wrangler ausente) impeça o túnel
+      // de subir sem fallback, em vez de aplicar silenciosamente depois.
+      const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+      const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+      if (!apiToken || !accountId) {
+        throw new Error(
+          "Fallback requer CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID no ambiente " +
+          "(diferentes do CLOUDFLARE_TOKEN usado para o túnel).",
+        );
+      }
+
+      const domain = options.cloudflare!.domain!;
+      const credentials = { apiToken, accountId };
+      const inspection = await inspectFallback(domain, credentials);
+      const decisions = decideFallbackDecisions(inspection, fallback.update ?? false);
+      await applyFallback(
+        {
+          domain,
+          htmlFile: fallback.html,
+          status: fallback.status,
+          credentials,
+          onLog: options.onLog,
+        },
+        inspection,
+        decisions,
+      );
     }
 
     const providerInstance = new ProviderClass({ ...options, port: targetPort });
