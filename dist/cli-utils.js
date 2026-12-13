@@ -20,6 +20,8 @@ export const STRINGS = {
         apiEntryPrompt: "Arquivo de entrada da API",
         apiEntryInvalid: (entry) => `Arquivo de entrada inválido: ${entry}`,
         serverPortPrompt: "Porta em que seu servidor já está rodando",
+        serverPortRunning: (port) => `${port} (algo já está escutando aqui)`,
+        serverPortTypeOther: "Digitar outra porta...",
         serverNotRunning: (port) => `Aviso: nada parece estar escutando na porta ${port} ainda.`,
         publishHow: "Como você quer publicar?",
         publishQuick: "URL temporária (trycloudflare.com) — sem configuração",
@@ -103,9 +105,11 @@ export const STRINGS = {
         dashboardWaitingLogs: "(aguardando logs...)",
         dashboardCtrlC: "Ctrl+C para encerrar",
         dashboardNoTty: "Sem terminal interativo: mostrando logs em texto em vez do painel.",
-        fallbackPrompt: "Quer uma página para quando o servidor cair? Informe o arquivo HTML (ou deixe vazio para não usar).",
-        fallbackPathPrompt: "Arquivo HTML da página de fallback",
-        fallbackFileMissing: (path) => `Arquivo de fallback não encontrado: "${path}".`,
+        fallbackPrompt: "Quer uma página para quando o servidor cair? Informe o arquivo HTML ou uma pasta com index.html (ou deixe vazio para não usar).",
+        fallbackPathPrompt: "Arquivo HTML, ou pasta com index.html, da página de fallback",
+        fallbackFileMissing: (path) => `Caminho de fallback inválido: "${path}" (arquivo não encontrado, ou pasta sem "index.html").`,
+        fallbackSuggestionConfirm: (typed, suggestion) => `"${typed}" não encontrado. Você quis dizer "${suggestion}"?`,
+        fallbackSuggestionApplied: (typed, suggestion) => `Aviso: "${typed}" não encontrado — usando "${suggestion}" (correspondência aproximada).`,
         fallbackWrongModeWarning: (provider) => `Aviso: --fallback só funciona com Cloudflare em domínio próprio (provider atual: ${provider}).`,
         fallbackWrongModeConfirm: "Continuar sem a página de fallback?",
         fallbackMissingCredsTokenPrompt: "Token de API da Cloudflare para o fallback (CLOUDFLARE_API_TOKEN, não aparece na tela)",
@@ -152,6 +156,8 @@ export const STRINGS = {
         apiEntryPrompt: "API entry file",
         apiEntryInvalid: (entry) => `Invalid entry file: ${entry}`,
         serverPortPrompt: "Port your server is already running on",
+        serverPortRunning: (port) => `${port} (something is already listening here)`,
+        serverPortTypeOther: "Type another port...",
         serverNotRunning: (port) => `Warning: nothing seems to be listening on port ${port} yet.`,
         publishHow: "How do you want to publish?",
         publishQuick: "Temporary URL (trycloudflare.com) — no setup",
@@ -235,9 +241,11 @@ export const STRINGS = {
         dashboardWaitingLogs: "(waiting for logs...)",
         dashboardCtrlC: "Ctrl+C to stop",
         dashboardNoTty: "No interactive terminal: showing plain logs instead of the panel.",
-        fallbackPrompt: "Want a page to show if the server goes down? Enter the HTML file (or leave empty to skip).",
-        fallbackPathPrompt: "Fallback page HTML file",
-        fallbackFileMissing: (path) => `Fallback file not found: "${path}".`,
+        fallbackPrompt: "Want a page to show if the server goes down? Enter the HTML file or a folder with an index.html (or leave empty to skip).",
+        fallbackPathPrompt: "HTML file, or folder with index.html, for the fallback page",
+        fallbackFileMissing: (path) => `Invalid fallback path: "${path}" (file not found, or folder missing "index.html").`,
+        fallbackSuggestionConfirm: (typed, suggestion) => `"${typed}" not found. Did you mean "${suggestion}"?`,
+        fallbackSuggestionApplied: (typed, suggestion) => `Warning: "${typed}" not found — using "${suggestion}" (closest match).`,
         fallbackWrongModeWarning: (provider) => `Warning: --fallback only works with Cloudflare on a custom domain (current provider: ${provider}).`,
         fallbackWrongModeConfirm: "Continue without the fallback page?",
         fallbackMissingCredsTokenPrompt: "Cloudflare API token for the fallback feature (CLOUDFLARE_API_TOKEN, hidden)",
@@ -294,7 +302,8 @@ Opções:
   --ngrok-domain <dominio> Domínio completo registrado no ngrok
   --domain <dominio>       Domínio próprio (somente Cloudflare)
   --token <token>          Token do túnel Cloudflare
-  --fallback <arquivo.html>  Página exibida se a origem responder 5xx (requer --domain + Cloudflare)
+  --fallback <arquivo.html|pasta>  Página exibida se a origem responder 5xx (requer --domain + Cloudflare).
+                           Pasta deve conter index.html; demais arquivos (vídeo, CSS, JS) são publicados junto.
   --quick                  URL temporária, sem configuração
   --yes, -y                Não perguntar (usa flags/padrões)
   --dry-run                Mostra o plano e não inicia
@@ -327,7 +336,8 @@ Options:
   --ngrok-domain <domain>  Full domain registered with ngrok
   --domain <domain>        Custom domain (Cloudflare only)
   --token <token>          Cloudflare tunnel token
-  --fallback <file.html>   Page shown if the origin responds 5xx (requires --domain + Cloudflare)
+  --fallback <file.html|folder>  Page shown if the origin responds 5xx (requires --domain + Cloudflare).
+                           Folder must contain index.html; other files (video, CSS, JS) are published along with it.
   --quick                  Temporary URL, no setup
   --yes, -y                Do not ask (use flags/defaults)
   --dry-run                Print the plan and do not start

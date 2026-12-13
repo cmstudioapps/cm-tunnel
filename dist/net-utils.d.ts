@@ -4,3 +4,14 @@ export declare function findFreePort(): Promise<number>;
 export declare function isPortFree(port: number): Promise<boolean>;
 /** Retorna true se há algo escutando na porta. */
 export declare function isPortInUse(port: number): Promise<boolean>;
+/**
+ * Portas comuns de servidores de desenvolvimento, na ordem de prioridade
+ * em que devem aparecer quando mais de uma estiver em uso ao mesmo tempo.
+ */
+export declare const COMMON_DEV_PORTS: number[];
+/**
+ * Varre `ports` (padrão: `COMMON_DEV_PORTS`) em paralelo e devolve as que
+ * têm algo escutando, na mesma ordem de `ports` e limitadas a `limit`
+ * resultados. O parâmetro `ports` existe sobretudo para testes.
+ */
+export declare function scanRunningPorts(limit?: number, ports?: number[]): Promise<number[]>;

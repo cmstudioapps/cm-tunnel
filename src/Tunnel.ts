@@ -9,13 +9,18 @@ import type { CloudflareMode, CloudflareOptions } from "./providers/cloudflare.j
 import {
   applyFallback,
   decideFallbackDecisions,
+  findFallbackPathSuggestion,
   inspectFallback,
+  isValidFallbackPath,
 } from "./fallback/cloudflare-fallback.js";
 
 export type { CloudflareMode, CloudflareOptions };
 
 export interface FallbackOptions {
-  /** Caminho do arquivo HTML publicado no Cloudflare Pages. */
+  /**
+   * Caminho do arquivo HTML, ou de uma pasta contendo `index.html` (e demais
+   * assets referenciados por ele), publicado no Cloudflare Pages.
+   */
   html: string;
   /** Status HTTP da resposta de fallback (padrão: 503). */
   status?: number;
@@ -169,8 +174,20 @@ function validateFallbackOptions(options: TunnelOptions): FallbackOptions | unde
     );
   }
 
-  if (!existsSync(resolve(normalized.html))) {
-    throw new Error(`Arquivo de fallback não encontrado: "${normalized.html}".`);
+  if (!isValidFallbackPath(normalized.html)) {
+    // Tolera erro de digitação: procura a pasta/arquivo mais parecido antes
+    // de desistir, em vez de falhar na primeira letra fora do lugar.
+    const suggestion = findFallbackPathSuggestion(normalized.html);
+    if (suggestion) {
+      options.onLog?.(
+        `Aviso: caminho de fallback "${normalized.html}" não encontrado exatamente — usando "${suggestion}" (correspondência aproximada).`,
+      );
+      return { ...normalized, html: suggestion };
+    }
+    if (!existsSync(resolve(normalized.html))) {
+      throw new Error(`Arquivo de fallback não encontrado: "${normalized.html}".`);
+    }
+    throw new Error(`Pasta de fallback sem "index.html": "${normalized.html}".`);
   }
 
   return normalized;

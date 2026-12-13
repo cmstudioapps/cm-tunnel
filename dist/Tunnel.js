@@ -4,7 +4,7 @@ import { EventEmitter } from "events";
 import { RateLimiter } from "./RateLimiter.js";
 import { StaticServer } from "./StaticServer.js";
 import { validateCredentialsFile } from "./providers/cloudflare.js";
-import { applyFallback, decideFallbackDecisions, inspectFallback, } from "./fallback/cloudflare-fallback.js";
+import { applyFallback, decideFallbackDecisions, findFallbackPathSuggestion, inspectFallback, isValidFallbackPath, } from "./fallback/cloudflare-fallback.js";
 /**
  * Cabeçalho confiável para o IP do cliente, conforme o provedor.
  * - Cloudflare sobrescreve `cf-connecting-ip` na borda.
@@ -93,8 +93,18 @@ function validateFallbackOptions(options) {
     if (mode !== "named" || !cf.domain) {
         throw new Error('Fallback requer Cloudflare Named Tunnel com domain configurado (cloudflare.mode: "named", cloudflare.domain: "...").');
     }
-    if (!existsSync(resolve(normalized.html))) {
-        throw new Error(`Arquivo de fallback não encontrado: "${normalized.html}".`);
+    if (!isValidFallbackPath(normalized.html)) {
+        // Tolera erro de digitação: procura a pasta/arquivo mais parecido antes
+        // de desistir, em vez de falhar na primeira letra fora do lugar.
+        const suggestion = findFallbackPathSuggestion(normalized.html);
+        if (suggestion) {
+            options.onLog?.(`Aviso: caminho de fallback "${normalized.html}" não encontrado exatamente — usando "${suggestion}" (correspondência aproximada).`);
+            return { ...normalized, html: suggestion };
+        }
+        if (!existsSync(resolve(normalized.html))) {
+            throw new Error(`Arquivo de fallback não encontrado: "${normalized.html}".`);
+        }
+        throw new Error(`Pasta de fallback sem "index.html": "${normalized.html}".`);
     }
     return normalized;
 }

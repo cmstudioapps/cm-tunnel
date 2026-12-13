@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, parse, resolve, sep } from "node:path";
 import { sanitizeOutput } from "../secrets-util.js";
 import { WORKER_SCRIPT_SOURCE } from "./worker-template.js";
 const CF_API_BASE = "https://api.cloudflare.com/client/v4";
@@ -12,6 +12,92 @@ export const REQUIRED_TOKEN_SCOPES = [
     "Zone > Workers Routes: Edit",
     "Zone > Zone: Read",
 ];
+/**
+ * Valida o caminho informado para o fallback: aceita um arquivo HTML único,
+ * ou uma pasta (ex.: `/landing`) contendo `index.html` — nesse caso, todos os
+ * outros arquivos da pasta (vídeo, CSS, JS, imagens) são publicados junto,
+ * desde que referenciados pelo `index.html`.
+ */
+export function isValidFallbackPath(path) {
+    const resolved = resolve(path);
+    if (!existsSync(resolved))
+        return false;
+    if (statSync(resolved).isDirectory()) {
+        return existsSync(join(resolved, "index.html"));
+    }
+    return true;
+}
+/** Distância de edição (Levenshtein) entre duas strings. */
+function levenshteinDistance(a, b) {
+    const dist = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = 0; i <= a.length; i++)
+        dist[i][0] = i;
+    for (let j = 0; j <= b.length; j++)
+        dist[0][j] = j;
+    for (let i = 1; i <= a.length; i++) {
+        for (let j = 1; j <= b.length; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            dist[i][j] = Math.min(dist[i - 1][j] + 1, dist[i][j - 1] + 1, dist[i - 1][j - 1] + cost);
+        }
+    }
+    return dist[a.length][b.length];
+}
+/** Tolerância a erro de digitação proporcional ao tamanho do nome buscado. */
+function typoTolerance(name) {
+    return Math.max(1, Math.ceil(name.length / 3));
+}
+/** Entrada de `dir` mais parecida com `target` (case-insensitive), dentro da tolerância. */
+function closestDirEntry(dir, target) {
+    let entries;
+    try {
+        entries = readdirSync(dir);
+    }
+    catch {
+        return undefined;
+    }
+    const targetLower = target.toLowerCase();
+    let best;
+    for (const name of entries) {
+        const distance = levenshteinDistance(name.toLowerCase(), targetLower);
+        if (!best || distance < best.distance || (distance === best.distance && name < best.name)) {
+            best = { name, distance };
+        }
+    }
+    if (!best || best.distance > typoTolerance(target))
+        return undefined;
+    return best.name;
+}
+/**
+ * Localiza o caminho de fallback mesmo com erro de digitação. Anda segmento
+ * por segmento a partir da raiz: enquanto o segmento existir literalmente,
+ * segue por ele; quando não existir, procura na pasta anterior a entrada
+ * mais parecida (Levenshtein, ignorando maiúsculas/minúsculas) dentro de uma
+ * tolerância proporcional ao tamanho do nome. Só retorna um caminho se o
+ * resultado final for válido (arquivo existente, ou pasta com `index.html`)
+ * — nunca "inventa" uma pasta só porque o nome é parecido.
+ */
+export function findFallbackPathSuggestion(inputPath) {
+    const resolved = resolve(inputPath);
+    if (isValidFallbackPath(resolved))
+        return resolved;
+    const { root } = parse(resolved);
+    const segments = resolved.slice(root.length).split(sep).filter(Boolean);
+    let current = root;
+    for (const segment of segments) {
+        const direct = join(current, segment);
+        if (existsSync(direct)) {
+            current = direct;
+            continue;
+        }
+        if (!existsSync(current) || !statSync(current).isDirectory())
+            return undefined;
+        const match = closestDirEntry(current, segment);
+        if (!match)
+            return undefined;
+        current = join(current, match);
+    }
+    return isValidFallbackPath(current) ? current : undefined;
+}
 /**
  * Deriva um nome de recurso Cloudflare (Pages project e Worker script,
  * mesmo namespace permitido pois não colidem entre si) a partir do domínio.
@@ -156,9 +242,20 @@ export function decideFallbackDecisions(inspection, update) {
         updateRoute: !!inspection.matchingRoute && inspection.routePointsElsewhere,
     };
 }
-export function prepareFallbackPagesDir(htmlFilePath) {
+/**
+ * Prepara o diretório a publicar no Pages. Se `sourcePath` já é uma pasta
+ * (deve conter `index.html`), ela é usada diretamente — sem cópia — para que
+ * todos os assets dentro dela (vídeo, CSS, JS, imagens) sejam publicados
+ * junto. Se for um arquivo único, mantém o comportamento legado: copia para
+ * uma pasta temporária renomeando para `index.html`.
+ */
+export function prepareFallbackPagesDir(sourcePath) {
+    const resolved = resolve(sourcePath);
+    if (statSync(resolved).isDirectory()) {
+        return { dir: resolved, cleanup: () => { } };
+    }
     const dir = mkdtempSync(join(tmpdir(), "cm-tunnel-fallback-"));
-    copyFileSync(resolve(htmlFilePath), join(dir, "index.html"));
+    copyFileSync(resolved, join(dir, "index.html"));
     return {
         dir,
         cleanup: () => {

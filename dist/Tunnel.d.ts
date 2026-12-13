@@ -5,7 +5,10 @@ import { ServeOptions } from "./StaticServer.js";
 import type { CloudflareMode, CloudflareOptions } from "./providers/cloudflare.js";
 export type { CloudflareMode, CloudflareOptions };
 export interface FallbackOptions {
-    /** Caminho do arquivo HTML publicado no Cloudflare Pages. */
+    /**
+     * Caminho do arquivo HTML, ou de uma pasta contendo `index.html` (e demais
+     * assets referenciados por ele), publicado no Cloudflare Pages.
+     */
     html: string;
     /** Status HTTP da resposta de fallback (padrão: 503). */
     status?: number;

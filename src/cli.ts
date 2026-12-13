@@ -22,7 +22,7 @@ import {
   saveFallbackCredsToEnv,
   saveTokenToEnv,
 } from "./config.js";
-import { isPortFree, isPortInUse } from "./net-utils.js";
+import { isPortFree, isPortInUse, scanRunningPorts } from "./net-utils.js";
 import {
   HELP,
   STRINGS,
@@ -44,7 +44,9 @@ import {
 import {
   applyFallback,
   decideFallbackDecisions,
+  findFallbackPathSuggestion,
   inspectFallback,
+  isValidFallbackPath,
   type FallbackDecisions,
   type FallbackInspection,
 } from "./fallback/cloudflare-fallback.js";
@@ -186,6 +188,55 @@ async function askPort(
     { onCancel: () => onCancel(s) },
   );
   return Number(res.value);
+}
+
+/**
+ * Pergunta a porta do servidor já rodando. Varre portas comuns de dev
+ * (até 5, priorizando as mais usuais) e mostra como lista selecionável,
+ * sempre com a opção de digitar outra porta manualmente.
+ */
+async function askServerPort(
+  s: Strings,
+  message: string,
+  initial: number,
+): Promise<number> {
+  const running = await scanRunningPorts();
+  if (running.length === 0) {
+    return askPort(s, message, initial);
+  }
+
+  const choices = [
+    ...running.map((port) => ({ title: s.serverPortRunning(port), value: String(port) })),
+    { title: s.serverPortTypeOther, value: "other" },
+  ];
+
+  const picked = await askSelect<string>(s, message, choices, 0);
+  return picked === "other" ? askPort(s, message, initial) : Number(picked);
+}
+
+/**
+ * Valida o caminho de fallback informado e, se não bater exatamente, tenta
+ * achar a pasta/arquivo mais parecido (tolera letra trocada, maiúscula
+ * errada, etc.). Em modo `--yes` aplica a sugestão direto (avisando); em
+ * modo interativo confirma com o usuário antes de usar.
+ */
+async function resolveFallbackCandidate(
+  s: Strings,
+  rawPath: string,
+  yes: boolean,
+): Promise<string | undefined> {
+  if (isValidFallbackPath(rawPath)) return resolve(rawPath);
+
+  const suggestion = findFallbackPathSuggestion(rawPath);
+  if (!suggestion) return undefined;
+
+  if (yes) {
+    console.warn(s.fallbackSuggestionApplied(rawPath, suggestion));
+    return suggestion;
+  }
+
+  const accept = await askConfirm(s, s.fallbackSuggestionConfirm(rawPath, suggestion), true);
+  return accept ? suggestion : undefined;
 }
 
 async function ensureFolder(
@@ -380,7 +431,7 @@ async function main(): Promise<void> {
     );
 
     if (choice === "server") {
-      target = await askPort(s, s.serverPortPrompt, 3000);
+      target = await askServerPort(s, s.serverPortPrompt, 3000);
       mode = "both";
     } else {
       mode = choice;
@@ -564,21 +615,24 @@ async function main(): Promise<void> {
     if (fallbackApplicable) {
       const explicitFallback = opts.fallback ?? saved?.fallback;
       if (explicitFallback) {
-        if (!existsSync(resolve(explicitFallback))) {
+        const resolved = await resolveFallbackCandidate(s, explicitFallback, opts.yes);
+        if (!resolved) {
           throw new Error(s.fallbackFileMissing(explicitFallback));
         }
-        fallbackPath = explicitFallback;
+        fallbackPath = resolved;
       } else if (!opts.yes) {
         const wantsFallback = await askConfirm(s, s.fallbackPrompt, false);
         if (wantsFallback) {
-          fallbackPath = await askText(
-            s,
-            s.fallbackPathPrompt,
-            undefined,
-            (value) =>
-              (!!value.trim() && existsSync(resolve(value.trim()))) ||
-              s.fallbackFileMissing(value),
-          );
+          let resolved: string | undefined;
+          while (!resolved) {
+            const typed = await askText(s, s.fallbackPathPrompt);
+            if (!typed.trim()) continue;
+            resolved = await resolveFallbackCandidate(s, typed, false);
+            if (!resolved) {
+              console.warn(s.fallbackFileMissing(typed));
+            }
+          }
+          fallbackPath = resolved;
         }
       }
     }

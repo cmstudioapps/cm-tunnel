@@ -38,3 +38,20 @@ export function isPortInUse(port) {
         socket.once('error', () => resolvePort(false));
     });
 }
+/**
+ * Portas comuns de servidores de desenvolvimento, na ordem de prioridade
+ * em que devem aparecer quando mais de uma estiver em uso ao mesmo tempo.
+ */
+export const COMMON_DEV_PORTS = [
+    3000, 8080, 5000, 8000, 3001, 5173, 4200, 4000, 1337, 8888,
+    6006, 9000, 3333, 5001, 9229, 8081, 4321, 2368, 7000, 5050,
+];
+/**
+ * Varre `ports` (padrão: `COMMON_DEV_PORTS`) em paralelo e devolve as que
+ * têm algo escutando, na mesma ordem de `ports` e limitadas a `limit`
+ * resultados. O parâmetro `ports` existe sobretudo para testes.
+ */
+export async function scanRunningPorts(limit = 5, ports = COMMON_DEV_PORTS) {
+    const checks = await Promise.all(ports.map(async (port) => ((await isPortInUse(port)) ? port : undefined)));
+    return checks.filter((port) => port !== undefined).slice(0, limit);
+}

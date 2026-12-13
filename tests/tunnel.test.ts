@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "events";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import tunnel from "../src/index.js";
@@ -975,6 +975,94 @@ describe("cm-tunnel — fallback via tunnel() programático", () => {
     ).rejects.toThrow(/não encontrado/);
 
     expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("rejeita fallback com pasta sem index.html, sem nunca spawnar cloudflared", async () => {
+    const dirWithoutIndex = mkdtempSync(join(tmpdir(), "cm-tunnel-fallback-no-index-"));
+    writeFileSync(join(dirWithoutIndex, "style.css"), "body{}");
+
+    await expect(
+      tunnel({
+        provider: "cloudflare",
+        port: 3000,
+        cloudflare: { mode: "named", domain: "api.meudominio.com.br", token: "tok" },
+        fallback: dirWithoutIndex,
+      }),
+    ).rejects.toThrow(/index\.html/);
+
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("corrige sozinho um caminho de fallback com letra trocada e avisa via onLog", async () => {
+    const parentDir = mkdtempSync(join(tmpdir(), "cm-tunnel-fallback-typo-"));
+    const correctDir = join(parentDir, "landing");
+    mkdirSync(correctDir);
+    writeFileSync(join(correctDir, "index.html"), "<html></html>");
+    vi.stubGlobal("fetch", stubFallbackApiOk());
+
+    spawnMock.mockImplementation((command: unknown) => {
+      if (command === "wrangler") {
+        const proc = createMockWranglerProcess();
+        setImmediate(() => proc.emit("close", 0));
+        return proc as any;
+      }
+      setImmediate(() => {
+        mockCloudflaredProc.stderr.emit(
+          "data",
+          Buffer.from("INF Registered tunnel connection connIndex=0"),
+        );
+      });
+      return mockCloudflaredProc;
+    });
+
+    const logs: string[] = [];
+    const result = await tunnel({
+      provider: "cloudflare",
+      port: 3000,
+      cloudflare: { mode: "named", domain: "api.meudominio.com.br", token: "tok" },
+      fallback: join(parentDir, "landng"), // falta o "i"
+      onLog: (line) => logs.push(line),
+    });
+
+    const wranglerCall = spawnMock.mock.calls.find(([command]) => command === "wrangler");
+    expect(wranglerCall).toBeDefined();
+    expect(wranglerCall![1]).toContain(correctDir);
+    expect(logs.some((line) => line.includes(correctDir))).toBe(true);
+    result.stop();
+  });
+
+  it("aceita fallback como pasta com index.html e publica a pasta inteira", async () => {
+    const landingDir = mkdtempSync(join(tmpdir(), "cm-tunnel-fallback-landing-"));
+    writeFileSync(join(landingDir, "index.html"), "<html><video src=\"clip.mp4\"></video></html>");
+    writeFileSync(join(landingDir, "clip.mp4"), "fake video bytes");
+    vi.stubGlobal("fetch", stubFallbackApiOk());
+
+    spawnMock.mockImplementation((command: unknown) => {
+      if (command === "wrangler") {
+        const proc = createMockWranglerProcess();
+        setImmediate(() => proc.emit("close", 0));
+        return proc as any;
+      }
+      setImmediate(() => {
+        mockCloudflaredProc.stderr.emit(
+          "data",
+          Buffer.from("INF Registered tunnel connection connIndex=0"),
+        );
+      });
+      return mockCloudflaredProc;
+    });
+
+    const result = await tunnel({
+      provider: "cloudflare",
+      port: 3000,
+      cloudflare: { mode: "named", domain: "api.meudominio.com.br", token: "tok" },
+      fallback: landingDir,
+    });
+
+    const wranglerCall = spawnMock.mock.calls.find(([command]) => command === "wrangler");
+    expect(wranglerCall).toBeDefined();
+    expect(wranglerCall![1]).toContain(landingDir);
+    result.stop();
   });
 
   it("aplica o fallback antes de subir o cloudflared", async () => {

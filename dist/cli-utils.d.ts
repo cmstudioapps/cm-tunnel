@@ -29,7 +29,10 @@ export interface CliOptions {
     subdomain?: string;
     /** Domínio completo já registrado no ngrok (ex.: meuapp.ngrok.app) */
     ngrokDomain?: string;
-    /** Caminho do arquivo HTML exibido quando a origem responde 5xx (só Cloudflare + domínio) */
+    /**
+     * Caminho do arquivo HTML, ou de uma pasta com index.html, exibido quando
+     * a origem responde 5xx (só Cloudflare + domínio)
+     */
     fallback?: string;
     quick: boolean;
     save: boolean;
@@ -55,7 +58,10 @@ export interface Plan {
     target?: number;
     /** Porta do servidor interno (modo pastas + domínio). */
     port?: number;
-    /** Caminho do arquivo HTML exibido quando a origem responde 5xx (só Cloudflare + domínio) */
+    /**
+     * Caminho do arquivo HTML, ou de uma pasta com index.html, exibido quando
+     * a origem responde 5xx (só Cloudflare + domínio)
+     */
     fallback?: string;
 }
 /** Fallback (Worker + Pages) só é suportado com Cloudflare em modo domínio próprio. */
@@ -76,6 +82,8 @@ export interface Strings {
     apiEntryPrompt: string;
     apiEntryInvalid: (entry: string) => string;
     serverPortPrompt: string;
+    serverPortRunning: (port: number) => string;
+    serverPortTypeOther: string;
     serverNotRunning: (port: number) => string;
     publishHow: string;
     publishQuick: string;
@@ -162,6 +170,8 @@ export interface Strings {
     fallbackPrompt: string;
     fallbackPathPrompt: string;
     fallbackFileMissing: (path: string) => string;
+    fallbackSuggestionConfirm: (typed: string, suggestion: string) => string;
+    fallbackSuggestionApplied: (typed: string, suggestion: string) => string;
     fallbackWrongModeWarning: (provider: string) => string;
     fallbackWrongModeConfirm: string;
     fallbackMissingCredsTokenPrompt: string;

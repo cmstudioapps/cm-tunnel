@@ -286,8 +286,13 @@ Ou, no modo interativo, escolha:
 ```
 ? O que você quer publicar? ›
 ❯   Servidor já rodando (informar a porta)
-? Porta em que seu servidor já está rodando › 3000
+? Porta em que seu servidor já está rodando ›
+❯   3000 (algo já está escutando aqui)
+    8080 (algo já está escutando aqui)
+    Digitar outra porta...
 ```
+
+O CLI varre algumas portas comuns de desenvolvimento (3000, 8080, 5000, 8000, 5173, 4200 etc.) e mostra como lista só as que têm algo escutando no momento — até 5, priorizando as mais usuais quando mais de uma estiver ativa. Se nenhuma estiver ativa (ou você quiser outra), a opção "Digitar outra porta..." cai no campo de texto de sempre.
 
 Nesse modo o `cm-tunnel` **não** inicia servidor nem aplica rate limit próprio — ele só aponta o túnel para a porta informada. Use quando você já roda o processo e quer controle total dele.
 
@@ -373,7 +378,14 @@ Hoje, se o seu servidor local cai mas o túnel continua no ar, quem acessa o dom
 npx cm-tunnel --domain api.meudominio.com.br --fallback manutencao.html
 ```
 
-Sem o arquivo informado via flag, o CLI pergunta interativamente (só em modo domínio próprio + Cloudflare). Se o arquivo não existir, o CLI falha com um erro claro — nunca sobe o túnel "sem querer" sem o fallback.
+Sem o arquivo informado via flag, o CLI pergunta interativamente (só em modo domínio próprio + Cloudflare). Se o caminho não existir, o CLI falha com um erro claro — nunca sobe o túnel "sem querer" sem o fallback.
+
+**Página com mais de um arquivo (vídeo, CSS, JS, imagens):** `--fallback` também aceita uma pasta, em vez de um único HTML. A pasta precisa conter um `index.html`; todo o resto do conteúdo dela é publicado junto no Cloudflare Pages, então qualquer arquivo referenciado pelo `index.html` (`<video>`, `<link rel="stylesheet">`, `<script src>`, imagens etc.) funciona normalmente.
+
+```bash
+npx cm-tunnel --domain api.meudominio.com.br --fallback ./landing
+# ./landing/index.html referenciando ./landing/clip.mp4, ./landing/styles.css etc.
+```
 
 **Uso programático:**
 
@@ -383,8 +395,8 @@ const t = await tunnel.cloudflare({
   domain: 'api.meudominio.com.br',
   token: process.env.CLOUDFLARE_TOKEN,
   fallback: {
-    html: './manutencao.html',
-    update: true, // reenvia o HTML e reconfigura o Worker mesmo se já existirem (padrão: false, reaproveita como está)
+    html: './landing', // arquivo único ou pasta com index.html
+    update: true, // reenvia o conteúdo e reconfigura o Worker mesmo se já existirem (padrão: false, reaproveita como está)
   },
 });
 ```
@@ -524,7 +536,7 @@ npx cm-tunnel [opções]
 | `--ngrok-domain <domínio>` | Domínio completo já registrado no ngrok |
 | `--domain <domínio>` | Domínio próprio (somente Cloudflare) |
 | `--token <token>` | Token do túnel (ou use `CLOUDFLARE_TOKEN`/`.env`) |
-| `--fallback <arquivo.html>` | Página exibida se a origem responder 5xx (requer `--domain` + Cloudflare) |
+| `--fallback <arquivo.html\|pasta>` | Página exibida se a origem responder 5xx (requer `--domain` + Cloudflare). Pasta precisa ter `index.html`; demais arquivos (vídeo, CSS, JS) são publicados junto |
 | `--quick` | URL temporária, sem configuração |
 | `--yes`, `-y` | Não perguntar (usa flags/padrões) |
 | `--dry-run` | Mostra o plano, não cria nada e não inicia |
@@ -724,11 +736,11 @@ console.log(local.url); // http://127.0.0.1:<porta>
 
 ### Opções de fallback
 
-`fallback` (em `tunnel()`/`tunnel.cloudflare()`) aceita uma `string` (caminho do HTML) ou um objeto:
+`fallback` (em `tunnel()`/`tunnel.cloudflare()`) aceita uma `string` (caminho do HTML ou de uma pasta) ou um objeto:
 
 | Opção | Tipo | Padrão | Descrição |
 |-------|------|--------|-----------|
-| `html` | `string` | — | Caminho do arquivo HTML a publicar no Cloudflare Pages |
+| `html` | `string` | — | Caminho de um arquivo HTML único, ou de uma pasta com `index.html` (demais arquivos da pasta são publicados junto), no Cloudflare Pages |
 | `status` | `number` | `503` | Status HTTP da resposta de fallback |
 | `update` | `boolean` | `false` | Reenvia o HTML e reconfigura o Worker mesmo se já existirem (padrão: reaproveita sem alterar) |
 
