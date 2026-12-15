@@ -8,10 +8,12 @@ import { Dashboard } from "./dashboard.js";
 import { BOLD, CYAN, RESET } from "./dashboard.js";
 import { runDoctor } from "./doctor.js";
 import { CONFIG_FILE, loadConfig, loadDotEnv, saveConfig, saveFallbackCredsToEnv, saveTokenToEnv, } from "./config.js";
-import { isPortFree, isPortInUse, scanRunningPorts } from "./net-utils.js";
+import { isPortFree, isPortInUse, scanRunningPorts, waitForPortInUse } from "./net-utils.js";
 import { HELP, STRINGS, buildTunnelOptions, detectLang, guessMode, isFallbackApplicable, isValidDomain, isValidPort, normalizeDomain, normalizePrefix, parseCliArgs, } from "./cli-utils.js";
 import { applyFallback, decideFallbackDecisions, findFallbackPathSuggestion, inspectFallback, isValidFallbackPath, } from "./fallback/cloudflare-fallback.js";
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+/** Quanto tempo esperar ativamente pelo servidor local (--target) antes de desistir. */
+const SERVER_WAIT_TIMEOUT_MS = 20000;
 function langFromArgv() {
     const index = process.argv.indexOf("--lang");
     return index >= 0 ? process.argv[index + 1] : undefined;
@@ -402,7 +404,16 @@ async function main() {
         if (target) {
             port = target;
             if (!opts.dryRun && !(await isPortInUse(target))) {
-                console.warn(s.serverNotRunning(target));
+                // Ainda não tem nada na porta: não cria o túnel apontando pro vazio
+                // (isso é o que derrubava o processo mais tarde com um "connection
+                // refused" não tratado). Espera ativamente, com timeout, em vez de
+                // só avisar e seguir em frente torcendo pra dar certo.
+                console.log(s.waitingForServer(target));
+                const seconds = SERVER_WAIT_TIMEOUT_MS / 1000;
+                const up = await waitForPortInUse(target, { timeoutMs: SERVER_WAIT_TIMEOUT_MS });
+                if (!up) {
+                    throw new Error(s.serverWaitTimeout(target, seconds));
+                }
             }
         }
         else {
@@ -584,6 +595,20 @@ async function main() {
         dashboard?.stop();
         throw err;
     }
+    // Depois que o túnel já está de pé, o provider pode emitir "error" (ex:
+    // a origem caiu e uma proxagem deu "connection refused"). EventEmitter
+    // sem listener de "error" derruba o processo inteiro sem aviso — por
+    // isso sempre tratamos aqui, em vez de deixar virar um crash não tratado.
+    t.on("error", (err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        const friendly = port ? s.originLost(port) : message;
+        if (dashboard) {
+            dashboard.push(`${friendly}\n`);
+        }
+        else {
+            console.warn(friendly);
+        }
+    });
     if (dashboard) {
         dashboard.setLocalPort(t.port);
         dashboard.setUrl(t.url);

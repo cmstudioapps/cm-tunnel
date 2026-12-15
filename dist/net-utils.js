@@ -39,6 +39,33 @@ export function isPortInUse(port) {
     });
 }
 /**
+ * Espera ativamente até que algo esteja escutando em `port`, tentando a cada
+ * `intervalMs` por até `timeoutMs`. Devolve `true` assim que detectar o
+ * servidor, ou `false` se o tempo esgotar sem sucesso — nunca lança por
+ * timeout, quem chama decide o que fazer (abortar, avisar, etc.).
+ */
+export function waitForPortInUse(port, options = {}) {
+    const timeoutMs = options.timeoutMs ?? 15000;
+    const intervalMs = options.intervalMs ?? 300;
+    const startedAt = Date.now();
+    return new Promise((resolvePort) => {
+        const tick = async () => {
+            const elapsed = Date.now() - startedAt;
+            if (await isPortInUse(port)) {
+                resolvePort(true);
+                return;
+            }
+            if (elapsed >= timeoutMs) {
+                resolvePort(false);
+                return;
+            }
+            options.onTick?.(elapsed);
+            setTimeout(tick, intervalMs);
+        };
+        tick();
+    });
+}
+/**
  * Portas comuns de servidores de desenvolvimento, na ordem de prioridade
  * em que devem aparecer quando mais de uma estiver em uso ao mesmo tempo.
  */

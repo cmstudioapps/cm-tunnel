@@ -85,6 +85,9 @@ export interface Strings {
     serverPortRunning: (port: number) => string;
     serverPortTypeOther: string;
     serverNotRunning: (port: number) => string;
+    waitingForServer: (port: number) => string;
+    serverWaitTimeout: (port: number, seconds: number) => string;
+    originLost: (port: number) => string;
     publishHow: string;
     publishQuick: string;
     publishDomain: string;

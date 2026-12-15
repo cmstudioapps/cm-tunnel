@@ -23,6 +23,11 @@ export const STRINGS = {
         serverPortRunning: (port) => `${port} (algo já está escutando aqui)`,
         serverPortTypeOther: "Digitar outra porta...",
         serverNotRunning: (port) => `Aviso: nada parece estar escutando na porta ${port} ainda.`,
+        waitingForServer: (port) => `Aguardando seu servidor responder na porta ${port}...`,
+        serverWaitTimeout: (port, seconds) => `Nada respondeu na porta ${port} depois de ${seconds}s de espera. ` +
+            "Inicie seu servidor antes de criar o túnel (ou aumente o tempo de espera) e tente de novo.",
+        originLost: (port) => `Aviso: a porta ${port} parou de responder. O túnel continua no ar e vai voltar a funcionar ` +
+            "automaticamente assim que seu servidor responder de novo.",
         publishHow: "Como você quer publicar?",
         publishQuick: "URL temporária (trycloudflare.com) — sem configuração",
         publishDomain: "Domínio próprio (túnel Cloudflare)",
@@ -159,6 +164,11 @@ export const STRINGS = {
         serverPortRunning: (port) => `${port} (something is already listening here)`,
         serverPortTypeOther: "Type another port...",
         serverNotRunning: (port) => `Warning: nothing seems to be listening on port ${port} yet.`,
+        waitingForServer: (port) => `Waiting for your server to respond on port ${port}...`,
+        serverWaitTimeout: (port, seconds) => `Nothing responded on port ${port} after waiting ${seconds}s. ` +
+            "Start your server before creating the tunnel (or increase the wait time) and try again.",
+        originLost: (port) => `Warning: port ${port} stopped responding. The tunnel stays up and will recover ` +
+            "automatically once your server responds again.",
         publishHow: "How do you want to publish?",
         publishQuick: "Temporary URL (trycloudflare.com) — no setup",
         publishDomain: "Custom domain (Cloudflare tunnel)",

@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { createServer, type Server } from "node:net";
-import { findFreePort, scanRunningPorts } from "../src/net-utils.js";
+import { findFreePort, scanRunningPorts, waitForPortInUse } from "../src/net-utils.js";
 
 const serversToClose: Server[] = [];
 
@@ -43,5 +43,50 @@ describe("scanRunningPorts", () => {
     const running = await scanRunningPorts(5, free);
 
     expect(running).toEqual([]);
+  });
+});
+
+describe("waitForPortInUse", () => {
+  it("porta já em uso: resolve true quase imediatamente", async () => {
+    const port = await listenOnFreePort();
+
+    const start = Date.now();
+    const result = await waitForPortInUse(port, { timeoutMs: 5000, intervalMs: 50 });
+
+    expect(result).toBe(true);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it("porta livre o tempo todo: desiste depois do timeout e resolve false", async () => {
+    const port = await findFreePort();
+
+    const start = Date.now();
+    const result = await waitForPortInUse(port, { timeoutMs: 300, intervalMs: 50 });
+
+    expect(result).toBe(false);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(300);
+  });
+
+  it("servidor sobe depois de um tempo: detecta assim que começa a escutar", async () => {
+    const port = await findFreePort();
+    const waitPromise = waitForPortInUse(port, { timeoutMs: 5000, intervalMs: 30 });
+
+    setTimeout(async () => {
+      const server = createServer();
+      await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+      serversToClose.push(server);
+    }, 150);
+
+    const result = await waitPromise;
+    expect(result).toBe(true);
+  });
+
+  it("chama onTick a cada tentativa enquanto a porta não sobe", async () => {
+    const port = await findFreePort();
+    const ticks: number[] = [];
+
+    await waitForPortInUse(port, { timeoutMs: 200, intervalMs: 40, onTick: (elapsed) => ticks.push(elapsed) });
+
+    expect(ticks.length).toBeGreaterThan(0);
   });
 });

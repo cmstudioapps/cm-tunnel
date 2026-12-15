@@ -5,6 +5,17 @@ export declare function isPortFree(port: number): Promise<boolean>;
 /** Retorna true se há algo escutando na porta. */
 export declare function isPortInUse(port: number): Promise<boolean>;
 /**
+ * Espera ativamente até que algo esteja escutando em `port`, tentando a cada
+ * `intervalMs` por até `timeoutMs`. Devolve `true` assim que detectar o
+ * servidor, ou `false` se o tempo esgotar sem sucesso — nunca lança por
+ * timeout, quem chama decide o que fazer (abortar, avisar, etc.).
+ */
+export declare function waitForPortInUse(port: number, options?: {
+    timeoutMs?: number;
+    intervalMs?: number;
+    onTick?: (elapsedMs: number) => void;
+}): Promise<boolean>;
+/**
  * Portas comuns de servidores de desenvolvimento, na ordem de prioridade
  * em que devem aparecer quando mais de uma estiver em uso ao mesmo tempo.
  */
